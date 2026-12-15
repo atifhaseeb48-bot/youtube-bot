@@ -16,6 +16,9 @@ on:
       script_roman:
         description: "Same script in Roman Urdu (for captions)"
         required: true
+      scenes:
+        description: "Stickman scene plan, one scene per line"
+        required: true
       callback_url:
         description: "Zapier URL to notify when done"
         required: true
@@ -38,17 +41,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu
-          pip install edge-tts
+          pip install edge-tts pillow
           npm install -g opencode-ai
 
       - name: Save inputs
         env:
           SCRIPT_URDU: ${{ inputs.script_urdu }}
           SCRIPT_ROMAN: ${{ inputs.script_roman }}
+          SCENES: ${{ inputs.scenes }}
         run: |
           mkdir -p out
           printf '%s' "$SCRIPT_URDU" > script_urdu.txt
           printf '%s' "$SCRIPT_ROMAN" > script_roman.txt
+          printf '%s' "$SCENES" > scenes.txt
 
       - name: Make video with OpenCode
         env:
@@ -56,20 +61,26 @@ jobs:
           VIDEO_TYPE: ${{ inputs.video_type }}
         run: |
           cat > prompt.txt <<'EOF'
-          Make a comedy educational video using these files:
+          Make a comedy educational stickman animation video using these files:
           - script_urdu.txt: the Urdu voiceover text
           - script_roman.txt: the same text in Roman Urdu, used for captions
+          - scenes.txt: one scene per line: scene number | script part | what the stickman does | props | background colour
 
           Steps:
           1. Create the voiceover with edge-tts using the voice ur-PK-AsadNeural
              from script_urdu.txt. Save it as out/voice.mp3.
           2. Build Roman Urdu captions from script_roman.txt. Split it into short
              lines and time them across the length of voice.mp3. Save as out/captions.srt.
-          3. Use ffmpeg to make out/video.mp4 with a simple animated colourful
-             background, the voiceover, and the captions burned in, large and readable.
+          3. Draw the stickman animation with Python (Pillow) as image frames.
+             Follow scenes.txt in order. Draw a white stickman with a round head,
+             lines for body, arms and legs, simple props, and the scene background colour.
+             Move the stickman (arms waving, jumping, walking) between frames, at 24 frames per second.
+             Match each scene's length to its part of the voiceover.
+          4. Use ffmpeg to join the frames, voiceover and captions into out/video.mp4,
+             with the captions burned in, large and readable.
              If VIDEO_TYPE is short, make it vertical 1080x1920 and under 60 seconds.
              If VIDEO_TYPE is long, make it horizontal 1920x1080.
-          4. Check that out/video.mp4 exists and plays. If anything fails, fix it and try again.
+          5. Check that out/video.mp4 exists and plays. If anything fails, fix it and try again.
           EOF
           opencode run "$(cat prompt.txt)"
 
@@ -89,4 +100,4 @@ jobs:
           URL="https://github.com/${{ github.repository }}/releases/download/video-${{ github.run_id }}/video.mp4"
           jq -n --arg title "$TITLE" --arg url "$URL" --arg type "${{ inputs.video_type }}" \
             '{title:$title, video_url:$url, video_type:$type}' \
-          | curl -sS -X POST -H "Content-Type: application/json" -d @- "$CALLBACK_URL"
+          | curl -sS -X POST -H "Content-Type: application/json" -d @- "$CALLBACK_URL"  

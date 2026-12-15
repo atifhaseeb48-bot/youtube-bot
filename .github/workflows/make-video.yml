@@ -1,0 +1,92 @@
+name: make-video
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Video title"
+        required: true
+      video_type:
+        description: "short or long"
+        required: true
+        default: "short"
+      script_urdu:
+        description: "Urdu voiceover script"
+        required: true
+      script_roman:
+        description: "Same script in Roman Urdu (for captions)"
+        required: true
+      callback_url:
+        description: "Zapier URL to notify when done"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu
+          pip install edge-tts
+          npm install -g opencode-ai
+
+      - name: Save inputs
+        env:
+          SCRIPT_URDU: ${{ inputs.script_urdu }}
+          SCRIPT_ROMAN: ${{ inputs.script_roman }}
+        run: |
+          mkdir -p out
+          printf '%s' "$SCRIPT_URDU" > script_urdu.txt
+          printf '%s' "$SCRIPT_ROMAN" > script_roman.txt
+
+      - name: Make video with OpenCode
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          VIDEO_TYPE: ${{ inputs.video_type }}
+        run: |
+          cat > prompt.txt <<'EOF'
+          Make a comedy educational video using these files:
+          - script_urdu.txt: the Urdu voiceover text
+          - script_roman.txt: the same text in Roman Urdu, used for captions
+
+          Steps:
+          1. Create the voiceover with edge-tts using the voice ur-PK-AsadNeural
+             from script_urdu.txt. Save it as out/voice.mp3.
+          2. Build Roman Urdu captions from script_roman.txt. Split it into short
+             lines and time them across the length of voice.mp3. Save as out/captions.srt.
+          3. Use ffmpeg to make out/video.mp4 with a simple animated colourful
+             background, the voiceover, and the captions burned in, large and readable.
+             If VIDEO_TYPE is short, make it vertical 1080x1920 and under 60 seconds.
+             If VIDEO_TYPE is long, make it horizontal 1920x1080.
+          4. Check that out/video.mp4 exists and plays. If anything fails, fix it and try again.
+          EOF
+          opencode run "$(cat prompt.txt)"
+
+      - name: Publish video to a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f out/video.mp4
+          gh release create "video-${{ github.run_id }}" out/video.mp4 \
+            --title "${{ github.run_id }}" --notes "auto"
+
+      - name: Tell Zapier
+        env:
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          TITLE: ${{ inputs.title }}
+        run: |
+          URL="https://github.com/${{ github.repository }}/releases/download/video-${{ github.run_id }}/video.mp4"
+          jq -n --arg title "$TITLE" --arg url "$URL" --arg type "${{ inputs.video_type }}" \
+            '{title:$title, video_url:$url, video_type:$type}' \
+          | curl -sS -X POST -H "Content-Type: application/json" -d @- "$CALLBACK_URL"
